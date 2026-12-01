@@ -19,7 +19,12 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
-    op.drop_index("ix_devices_device_family", table_name="devices")
+    # 552aa9ec2998 created "ix_device_family"; an older version of it
+    # created "ix_devices_device_family". Drop whichever exists so this
+    # works on both existing and fresh databases.
+    op.execute("DROP INDEX IF EXISTS ix_device_family")
+    op.execute("DROP INDEX IF EXISTS ix_devices_device_family")
+
     op.create_index(
         "ix_devices_family",
         "devices",
@@ -30,8 +35,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_index("ix_devices_family", table_name="devices")
+    # Restore the name that 552aa9ec2998.downgrade() expects to drop
     op.create_index(
-        "ix_devices_device_family",
+        "ix_device_family",
         "devices",
         ["device_family"],
         unique=False,

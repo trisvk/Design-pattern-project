@@ -175,6 +175,7 @@ class DeviceRow(Base):
         Index("ix_devices_role", "role"),
         Index("ix_devices_family", "device_family"),
         Index("ix_devices_zone_id", "zone_id"),
+        Index("ix_devices_location_id", "location_id"),
     )
 
 
@@ -308,6 +309,7 @@ class ActuatorExecutionLogRow(Base):
 
     __table_args__ = (
         Index("ix_actuator_execution_log_created_at", desc("created_at")),
+        Index("ix_actuator_execution_log_device_id", "device_id"),
     )
 
 class CommandLogRow(Base):
@@ -331,6 +333,7 @@ class CommandLogRow(Base):
 
     __table_args__ = (
         Index("ix_command_log_created_at", desc("created_at")),
+        Index("ix_command_log_device_id", "device_id"),
     )
 
 
@@ -364,4 +367,6 @@ class AlertRow(Base):
 
     __table_args__ = (
         Index("ix_alerts_status_created_at", "status", desc("created_at")),
+        Index("ix_alerts_location_created_at", "location_id", desc("created_at")),
+        Index("ix_alerts_zone_id", "zone_id"),
     )

@@ -1,5 +1,6 @@
 import { Link, Outlet } from "react-router-dom"
 import HealthStatus from "./HealthStatus"
+import ConnectionBadge from "./ConnectionBadge"
 
 export default function AppLayout() {
   return (
@@ -17,7 +18,10 @@ export default function AppLayout() {
             </nav>
           </div>
 
-          <HealthStatus />
+          <div className="flex items-center gap-2">
+            <ConnectionBadge />
+            <HealthStatus />
+          </div>
         </div>
       </header>
 

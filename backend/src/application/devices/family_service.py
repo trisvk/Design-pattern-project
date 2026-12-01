@@ -5,6 +5,8 @@ from application.devices.mappers import devices_to_dtos
 from domain.actuators.context import ActuatorContext
 from domain.devices.entity import Device
 from domain.devices.family_factory import get_family_factory
+from domain.events.bus import EventBus
+from domain.events.events import ActuatorStateChanged
 from infrastructure.persistence.actuator_state_repository import (
     ActuatorStateRepository,
 )
@@ -20,9 +22,11 @@ class DeviceFamilyService:
         self,
         repo: DeviceRepository,
         state_repo: ActuatorStateRepository | None = None,
+        event_bus: EventBus | None = None,
     ):
         self._repo = repo
         self._state_repo = state_repo
+        self._event_bus = event_bus
 
     def provision_family(self, family: str) -> list[Device]:
         factory = get_family_factory(family)
@@ -94,7 +98,26 @@ class DeviceFamilyService:
 
         self._state_repo.save_state(device_id, context.state)
 
+        # Phase 11/12: announce the transition (alerts on "error", dashboard socket)
+        self._publish_state_changed(device_id, current_state, context.state)
+
         return {
             "state": context.state,
             "allowed_commands": context.allowed_commands(),
         }
+
+    def _publish_state_changed(self, device_id: UUID, old: str, new: str) -> None:
+        if self._event_bus is None:
+            return
+
+        row = self._repo.get_device_row(device_id)
+
+        self._event_bus.publish(
+            ActuatorStateChanged(
+                device_id=device_id,
+                location_id=row.location_id if row else None,
+                zone_id=row.zone_id if row else None,
+                old_state=old,
+                new_state=new,
+            )
+        )

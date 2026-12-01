@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 
 import {
   fetchAlerts,
@@ -7,9 +7,10 @@ import {
   type AlertDto,
   type LocationConfigDto,
 } from "../../services/api"
+import { subscribeRealtime, useRealtimeStatus } from "../../services/realtime"
 
 
-const POLL_INTERVAL_MS = 5000   // live push replaces this in Phase 12
+const POLL_INTERVAL_MS = 5000   // fallback only, while the live socket is down
 
 const severityColors: Record<string, string> = {
   info: "bg-blue-100 text-blue-700",
@@ -41,27 +42,38 @@ export default function EventFeed() {
     void loadLocations()
   }, [])
 
-  // Poll alerts every few seconds; restart when filters change
-  useEffect(() => {
-    async function loadAlerts() {
-      try {
-        const data = await fetchAlerts({
-          status: onlyActive ? "active" : undefined,
-          locationId: locationId || undefined,
-          zoneId: zoneId || undefined,
-        })
-        setAlerts(data)
-        setLastUpdated(new Date())
-        setError(null)
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load alerts")
-      }
-    }
+  const realtimeStatus = useRealtimeStatus()
+  const live = realtimeStatus === "connected"
 
+  const loadAlerts = useCallback(async () => {
+    try {
+      const data = await fetchAlerts({
+        status: onlyActive ? "active" : undefined,
+        locationId: locationId || undefined,
+        zoneId: zoneId || undefined,
+      })
+      setAlerts(data)
+      setLastUpdated(new Date())
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load alerts")
+    }
+  }, [locationId, zoneId, onlyActive])
+
+  // Load now; poll every few seconds only while the socket is down
+  useEffect(() => {
     void loadAlerts()
+    if (live) return
     const timer = setInterval(() => void loadAlerts(), POLL_INTERVAL_MS)
     return () => clearInterval(timer)
-  }, [locationId, zoneId, onlyActive])
+  }, [loadAlerts, live])
+
+  // Live: reload as soon as the server pushes a new alert
+  useEffect(() => {
+    return subscribeRealtime((event) => {
+      if (event.type === "alert.created") void loadAlerts()
+    })
+  }, [loadAlerts])
 
   const zones = locations.find((c) => c.location.id === locationId)?.zones ?? []
 
@@ -77,7 +89,9 @@ export default function EventFeed() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-slate-500">
-        Refreshes every {POLL_INTERVAL_MS / 1000} seconds (live push comes in Phase 12).
+        {live
+          ? "Live: new alerts appear as soon as they happen."
+          : `Live connection down — refreshing every ${POLL_INTERVAL_MS / 1000} seconds.`}
         {lastUpdated && ` Last update: ${lastUpdated.toLocaleTimeString()}.`}
       </p>
 

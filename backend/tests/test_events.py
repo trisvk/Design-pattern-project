@@ -301,3 +301,28 @@ def test_publisher_does_not_import_alert_repository():
         source = inspect.getsource(module)
         assert "AlertRepository" not in source
         assert "alert_repository" not in source
+
+
+# ---------- Publisher: Phase 8 transition route (DeviceFamilyService) ----------
+
+def test_transition_to_error_publishes_state_changed_and_creates_alert():
+    from application.devices.family_service import DeviceFamilyService
+
+    zone_id = uuid4()
+    bus, alert_repo = build_bus()
+    changes = []
+    bus.subscribe(ActuatorStateChanged, changes.append)
+
+    service = DeviceFamilyService(
+        FakeDeviceRepo(True, zone_id=zone_id),
+        FakeStateRepo("running"),
+        event_bus=bus,
+    )
+
+    result = service.transition_actuator(uuid4(), "error")
+
+    assert result["state"] == "error"
+    assert changes[0].old_state == "running"
+    assert changes[0].new_state == "error"
+    assert changes[0].zone_id == zone_id
+    assert alert_repo.rows[0]["message"] == "Actuator entered error"

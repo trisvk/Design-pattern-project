@@ -423,7 +423,7 @@ export interface ReadingDto {
   device_id: string
   value: number
   unit: string
-  source: "simulation" | "mqtt" | "vendor"
+  source: "simulation" | "mqtt" | "vendor" | "http"
   recorded_at: string
 }
 

@@ -1,3 +1,4 @@
+import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -12,17 +13,23 @@ from application.devices.family_service import (
     ActuatorNotFoundError,
     DeviceFamilyService,
 )
+from application.alerts.subscribers import build_event_bus
 from application.devices.mappers import devices_to_dtos
 from application.locations.zone_assignment_service import (
     ZoneAssignmentService,
 )
+from application.readings.dto import ReadingDto
+from application.readings.service import ReadingIngest
 from domain.actuators.state import IllegalTransitionError
+from infrastructure.adapters.sensors.mqtt import MqttSensorAdapter
 from infrastructure.db import get_db
+from infrastructure.mqtt.subscriber import get_active_gateway
 from infrastructure.persistence.actuator_state_repository import (
     ActuatorStateRepository,
 )
 from infrastructure.persistence.device_repository import DeviceRepository
 from infrastructure.persistence.location_repository import LocationRepository
+from infrastructure.persistence.reading_repository import ReadingRepository
 
 
 router = APIRouter(
@@ -39,6 +46,14 @@ class SamplingRequest(BaseModel):
 class SamplingResponse(BaseModel):
     sampling_interval_seconds: int
     tracking_enabled: bool
+
+
+logger = logging.getLogger(__name__)
+
+
+class DeviceReadingRequest(BaseModel):
+    value: float
+    unit: str
 
 
 class TransitionRequest(BaseModel):
@@ -156,6 +171,16 @@ def update_sampling(
             detail="Device not found",
         )
 
+    # protocol=mqtt: also publish a retained config message, only when a broker is configured.
+    # protocol=http: the device reads GET /sampling itself, so nothing is pushed.
+    gateway = get_active_gateway()
+    if gateway is not None and device.default_config.get("protocol") == "mqtt":
+        gateway.publish_config(
+            device.id,
+            device.sampling_interval_seconds,
+            device.tracking_enabled,
+        )
+
     return SamplingResponse(
         sampling_interval_seconds=device.sampling_interval_seconds,
         tracking_enabled=device.tracking_enabled,
@@ -174,6 +199,7 @@ def transition_device(
     service = DeviceFamilyService(
         DeviceRepository(db),
         ActuatorStateRepository(db),
+        event_bus=build_event_bus(db),
     )
 
     try:
@@ -195,3 +221,59 @@ def transition_device(
         ) from exc
 
     return TransitionResponse(**result)
+
+
+@router.get(
+    "/{device_id}/sampling",
+    response_model=SamplingResponse,
+    summary="Device HTTP: get sampling config",
+    description="An ESP32-style device reads how often to sample and whether "
+                "tracking is on. The backend never polls the device.",
+)
+def get_sampling(
+    device_id: UUID,
+    db: Session = Depends(get_db),
+) -> SamplingResponse:
+    row = DeviceRepository(db).get_device_row(device_id)
+
+    if row is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    return SamplingResponse(
+        sampling_interval_seconds=row.sampling_interval_seconds,
+        tracking_enabled=row.tracking_enabled,
+    )
+
+
+@router.post(
+    "/{device_id}/readings",
+    response_model=ReadingDto,
+    status_code=status.HTTP_201_CREATED,
+    summary="Device HTTP: post one reading",
+    description="Body { value, unit } → Phase 5 translator (source 'http') → "
+                "ReadingIngest. Ingest publishes reading.created only when "
+                "tracking is on. Unknown device: logged and dropped (404).",
+)
+def post_device_reading(
+    device_id: UUID,
+    body: DeviceReadingRequest,
+    db: Session = Depends(get_db),
+) -> ReadingDto:
+    devices = DeviceRepository(db)
+    row = devices.get_device_row(device_id)
+
+    if row is None or row.role != "sensor":
+        logger.warning("Dropped device reading for unknown sensor %s", device_id)
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    device = devices._row_to_device(row)
+
+    # Same translator as MQTT, only the source differs
+    reading = MqttSensorAdapter().translate(
+        device,
+        body.model_dump(),
+        source="http",
+    )
+
+    ingest = ReadingIngest(devices, ReadingRepository(db), build_event_bus(db))
+    return ingest.record(device_id, reading)

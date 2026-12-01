@@ -8,6 +8,7 @@ import {
   type ReadingDto,
   type SensorDto,
 } from "../../services/api"
+import { subscribeRealtime, useRealtimeStatus } from "../../services/realtime"
 
 
 type SensorCardProps = {
@@ -49,10 +50,29 @@ function SensorCard({ sensor }: SensorCardProps) {
   }
 
 
+  const realtimeStatus = useRealtimeStatus()
+  const live = realtimeStatus === "connected"
+
+
+  // Live: apply reading.created frames for this sensor in place
+  useEffect(() => {
+    return subscribeRealtime((event) => {
+      if (event.type !== "reading.created") return
+
+      const payload = event.payload as ReadingDto
+      if (payload.device_id === sensor.id) {
+        setReading(payload)
+      }
+    })
+  }, [sensor.id])
+
+
+  // Fallback: poll every 5 s only while the socket is NOT connected
   useEffect(() => {
     loadLatestReading()
 
-    // Phase 12 replaces this polling with WebSocket.
+    if (live) return
+
     const timer = window.setInterval(
       loadLatestReading,
       5000,
@@ -61,7 +81,7 @@ function SensorCard({ sensor }: SensorCardProps) {
     return () => {
       window.clearInterval(timer)
     }
-  }, [sensor.id])
+  }, [sensor.id, live])
 
 
   async function handleReadNow() {
@@ -140,6 +160,14 @@ function SensorCard({ sensor }: SensorCardProps) {
 
             <span className="mt-1 inline-block rounded-full bg-slate-100 px-2 py-1 text-xs">
               {reading.source}
+            </span>
+
+            <span
+              className={`ml-2 mt-1 inline-block rounded-full px-2 py-1 text-xs ${
+                live ? "bg-emerald-100 text-emerald-700" : "bg-amber-100 text-amber-700"
+              }`}
+            >
+              {live ? "live" : "polling"}
             </span>
 
             <p className="mt-1 text-xs text-slate-400">
